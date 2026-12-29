@@ -1,0 +1,62 @@
+name: Engineering snapshot
+on:
+  schedule:
+    - cron: '15 11 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+  issues: read
+  pull-requests: read
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Collect repository metrics from GitHub API
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p snapshot
+          gh api --paginate "repos/$GH_REPO/issues?state=all&per_page=100" | jq -s 'add // [] | map(select(has("pull_request")|not))' > snapshot/issues.json
+          gh api --paginate "repos/$GH_REPO/pulls?state=all&per_page=100" | jq -s 'add // []' > snapshot/pulls.json
+          gh api --paginate "repos/$GH_REPO/milestones?state=all&per_page=100" | jq -s 'add // []' > snapshot/milestones.json
+          gh api "repos/$GH_REPO/actions/runs?per_page=100" --jq '.workflow_runs' > snapshot/runs.json
+          jq -n --slurpfile i snapshot/issues.json --slurpfile p snapshot/pulls.json --slurpfile m snapshot/milestones.json --slurpfile r snapshot/runs.json '
+            (now - 7*86400) as $cutoff |
+            {captured_at:(now|todate), repository:env.GH_REPO,
+             issues_open:($i[0]|map(select(.state=="open"))|length),
+             issues_closed:($i[0]|map(select(.state=="closed"))|length),
+             issues_closed_last_7d:($i[0]|map(select(.closed_at != null and ((.closed_at|fromdateiso8601)>=$cutoff)))|length),
+             lead_time_closed_issue_mean_h:($i[0]|map(select(.closed_at != null)|((.closed_at|fromdateiso8601)-(.created_at|fromdateiso8601))/3600)|if length>0 then add/length else null end),
+             prs_open:($p[0]|map(select(.state=="open"))|length),
+             prs_merged:($p[0]|map(select(.merged_at!=null))|length),
+             pr_open_to_merge_mean_h:($p[0]|map(select(.merged_at!=null)|((.merged_at|fromdateiso8601)-(.created_at|fromdateiso8601))/3600)|if length>0 then add/length else null end),
+             milestones:($m[0]|map({title,state,open_issues,closed_issues})),
+             recent_workflow_runs:($r[0]|length),
+             recent_workflow_success:($r[0]|map(select(.conclusion=="success"))|length),
+             recent_workflow_failure:($r[0]|map(select(.conclusion=="failure"))|length),
+             recent_workflow_completed:($r[0]|map(select(.status=="completed"))|length),
+             cycle_time_h:null, cycle_time_note:"Requires reliable Projects status transition history."
+            }' > snapshot/metrics.json
+          {
+            echo '## Engineering snapshot'
+            echo ''
+            echo '| Metric | Value |'
+            echo '|---|---|'
+            jq -r 'to_entries[] | select(.key!="milestones") | "| \(.key) | \(.value // "not measured") |"' snapshot/metrics.json
+            echo ''
+            echo '### Milestones'
+            jq -r '.milestones[] | "- \(.title): \(.closed_issues) closed, \(.open_issues) open"' snapshot/metrics.json
+          } >> "$GITHUB_STEP_SUMMARY"
+          rm snapshot/issues.json snapshot/pulls.json snapshot/milestones.json snapshot/runs.json
+      - name: Preserve aggregate snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: engineering-metrics
+          path: snapshot/metrics.json
+          retention-days: 14

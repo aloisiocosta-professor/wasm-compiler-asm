@@ -1,0 +1,54 @@
+name: Repository governance
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  policy:
+    name: policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify required documentation and source policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in AGENTS.md CONTRIBUTING.md README.md docs/ROADMAP.md docs/DASHBOARD.md; do
+            test -s "$file"
+          done
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              *.asm|*.s|*.S|*.inc|*.ld|*.def|*.md|*.txt|*/Makefile|*/makefile|*.mk|*.sh|*.ps1) ;;
+              *) echo "Unapproved target source: $file"; exit 1 ;;
+            esac
+          done < <(git ls-files -z linux windows android)
+          echo "Structural policy only: manual authorship and native dependencies still require review."
+      - name: Verify PR traceability
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$BASE" == "develop" ]]; then
+            [[ "$HEAD" =~ ^(feature|fix|docs|chore|hotfix)/issue-[0-9]+- ]]
+          elif [[ "$BASE" == "main" ]]; then
+            [[ "$HEAD" == "develop" || "$HEAD" =~ ^release/v[0-9]+\.[0-9]+\.[0-9]+$ || "$HEAD" =~ ^hotfix/issue-[0-9]+- ]]
+          fi
+          [[ "$PR_TITLE" =~ ^(feat|fix|docs|chore|test|refactor|perf|ci|build|style|revert)(\([a-zA-Z0-9_-]+\))?!?:[[:space:]] ]]
+          if [[ "$PR_BODY" =~ (Refs|Closes|Fixes|Resolves)[[:space:]]+#([0-9]+) ]]; then
+            n="${BASH_REMATCH[2]}"
+            gh api "repos/$GH_REPO/issues/$n" --jq 'if .pull_request then error("Reference must be an issue") else .number end'
+          else
+            echo "PR body must contain Refs #N or equivalent." >&2; exit 1
+          fi

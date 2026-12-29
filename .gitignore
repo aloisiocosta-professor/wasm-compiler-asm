@@ -1,0 +1,10 @@
+build/
+dist/
+*.o
+*.obj
+*.exe
+*.wasm
+*.map
+*.log
+*.core
+.env

@@ -1,0 +1,37 @@
+name: Requisito ou tarefa de engenharia
+description: Planejar uma mudança antes da implementação
+title: "[Alvo] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Objetivo e contexto
+      description: Por que e o que deve ser implementado?
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: SO / ISA / ABI
+      placeholder: Linux / x86-64 / System V
+    validations:
+      required: true
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Critérios de aceitação e testes
+      description: Requisitos verificáveis, dependências e evidências
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Prioridade
+      options:
+        - P0
+        - P1
+        - P2
+        - A confirmar
+    validations:
+      required: true
